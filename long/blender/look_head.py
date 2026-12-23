@@ -1,3 +1,7 @@
+"""
+Quick clay renders of the dragon's head or leg, to judge a change to head_form.py or leg_form.py before baking.
+  python look_head.py <out dir> head|leg [grid size]
+"""
 import sys, time
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
 import numpy as np

@@ -1,6 +1,6 @@
 """
 Sculpt, retopologise, unwrap and bake one dragon part.
-  python build_dragon.py head|leg <work dir> <asset dir> [fine] [coarse] [tris] [px]
+  python build_dragon.py head|leg <asset dir> [fine] [coarse] [tris] [px]
 Dense sculpt -> decimated game mesh, with object-space normals, colour and an
 ORM-style map (R occlusion, G roughness, B wetness) baked in Cycles.
 """
@@ -13,8 +13,8 @@ from view import reset, make, to_b
 from sdf import mesh, grad, over
 import head_form, leg_form
 
-part, work, assets = sys.argv[1:4]
-fine, coarse, tris, px = (float(sys.argv[4]), float(sys.argv[5]), int(sys.argv[6]), int(sys.argv[7])) if len(sys.argv) > 7 else (0.012, 0.024, 26000, 2048)
+part, assets = sys.argv[1:3]
+fine, coarse, tris, px = (float(sys.argv[3]), float(sys.argv[4]), int(sys.argv[5]), int(sys.argv[6])) if len(sys.argv) > 6 else (0.012, 0.024, 26000, 2048)
 M, lo, hi = (head_form, [-2.4, -2.2, -2.7], [2.4, 4.5, 3.0]) if part == "head" else (leg_form, [-1.3, -2.7, -1.3], [1.3, 0.8, 1.6])
 T = time.time()
 say = lambda *a: print(f"[{part} {time.time() - T:5.0f}s]", *a, flush=True)

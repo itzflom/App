@@ -14,7 +14,7 @@ export class Post {
     uniforms: { t: { value: null }, px: { value: new THREE.Vector2() }, first: { value: 0 } },
     vertexShader: VS,
     fragmentShader: `varying vec2 vUv; uniform sampler2D t; uniform vec2 px; uniform float first;
-vec3 s(vec2 o){ vec3 c=min(texture2D(t,vUv+o*px).rgb,vec3(12.)); if(first>.5){ float l=max(c.r,max(c.g,c.b)); c*=smoothstep(.82,1.5,l); c/=1.+l*.12; } return c; }
+vec3 s(vec2 o){ vec3 c=clamp(texture2D(t,vUv+o*px).rgb,0.,12.); if(first>.5){ float l=max(c.r,max(c.g,c.b)); c*=smoothstep(.82,1.5,l); c/=1.+l*.12; } return c; }
 void main(){ vec3 c=s(vec2(0.))*.25; c+=(s(vec2(-1.,-1.))+s(vec2(1.,-1.))+s(vec2(-1.,1.))+s(vec2(1.,1.)))*.125; c+=(s(vec2(-2.,0.))+s(vec2(2.,0.))+s(vec2(0.,-2.))+s(vec2(0.,2.)))*.0625; gl_FragColor=vec4(c,1.); }`,
   })
   private up = new THREE.ShaderMaterial({

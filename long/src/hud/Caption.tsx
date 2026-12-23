@@ -15,7 +15,7 @@ export function Caption({ act, counts, hidden }: { act: number; counts: Counts |
         <motion.section
           key={act}
           aria-live="polite"
-          className="max-w-[24rem]"
+          className="relative max-w-[24rem]"
           initial="hide"
           animate="show"
           exit={{ opacity: 0, transition: { duration: still ? 0.01 : 0.25 } }}
@@ -54,12 +54,12 @@ export function Caption({ act, counts, hidden }: { act: number; counts: Counts |
   )
 }
 
-/** 月 moon and 龍 dragon slide together into 朧. */
+/** 月 moon and 龍 dragon slide together into 朧. On short screens it happens beside the title. */
 function Etymology({ still }: { still: boolean }) {
   const d = still ? 0.01 : 1.1
   const at = still ? 0 : 1.3
   return (
-    <div className="relative mb-4 h-[76px]" role="img" aria-label="朧, lóng: hazy moonlight. The character is moon plus dragon, and it sounds like 龍, dragon.">
+    <div className="relative mb-4 h-[76px] short:absolute short:-top-1 short:left-[116px] short:mb-0 short:origin-top-left short:scale-[.66]" role="img" aria-label="朧, lóng: hazy moonlight. The character is moon plus dragon, and it sounds like 龍, dragon.">
       <div aria-hidden className="font-brush absolute inset-0 text-[68px] leading-none text-lamp">
         {['月', '龍'].map((g, i) => (
           <motion.span key={g} className="absolute top-0" style={{ left: i * 84 }} initial={{ opacity: 0 }} animate={still ? { opacity: 0 } : { opacity: [0, 1, 1, 0], x: [0, 0, i ? -46 : 16, i ? -62 : 22] }} transition={{ duration: 2.3, times: [0, 0.25, 0.75, 1], ease: 'easeInOut' }}>
@@ -68,7 +68,7 @@ function Etymology({ still }: { still: boolean }) {
         ))}
         <motion.span className="absolute top-0 left-0" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: d, delay: at + (still ? 0 : 0.55) }}>朧</motion.span>
       </div>
-      <motion.p aria-hidden className="label absolute top-4 left-[88px] whitespace-nowrap" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: d, delay: at + (still ? 0 : 1) }}>
+      <motion.p aria-hidden className="label absolute top-4 left-[88px] whitespace-nowrap short:hidden" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: d, delay: at + (still ? 0 : 1) }}>
         Moon + dragon
         <br />
         Hazy moonlight

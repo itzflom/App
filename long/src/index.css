@@ -6,6 +6,9 @@
   font-display: swap;
 }
 
+/* A phone with the browser bars showing: there is no room for a row of its own above the last title. */
+@custom-variant short (@media (max-width: 767px) and (max-height: 739px));
+
 @theme {
   --font-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
   --font-display: 'Host Grotesk Variable', 'Helvetica Neue', Arial, sans-serif;

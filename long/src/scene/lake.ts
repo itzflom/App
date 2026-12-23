@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { NOISE, SKY, U } from './shading'
 import { LAKE_Y } from './terrain'
 
-/** Black ice with a real planar reflection, cracks and wind-blown snow. */
+/** Black ice with a real planar reflection, cracks and wind-blown snow. It starts out under fresh snow, which clears as the camera comes down. */
 export class Lake {
   mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>
   rt: THREE.WebGLRenderTarget
@@ -14,16 +14,23 @@ export class Lake {
   constructor(size: number) {
     this.rt = new THREE.WebGLRenderTarget(size, size, { type: THREE.HalfFloatType, samples: 0 })
     const mat = new THREE.ShaderMaterial({
-      uniforms: { ...U, uRef: { value: this.rt.texture }, uMat: { value: this.mat4 }, uDens: { value: 0.006 }, uKey: { value: new THREE.Vector3() } },
+      uniforms: { ...U, uRef: { value: this.rt.texture }, uMat: { value: this.mat4 }, uDens: { value: 0.006 }, uOpen: { value: 0 }, uLit: { value: new THREE.Color() } },
       vertexShader: /* glsl */ `uniform mat4 uMat; varying vec4 vR; varying vec3 vW;
 void main(){ vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vR=uMat*w; gl_Position=projectionMatrix*viewMatrix*w; }`,
-      fragmentShader: /* glsl */ `varying vec4 vR; varying vec3 vW; uniform sampler2D uRef; uniform float uDens; uniform vec3 uSnowTint; ${NOISE}${SKY}
+      fragmentShader: /* glsl */ `varying vec4 vR; varying vec3 vW; uniform sampler2D uRef; uniform float uDens,uOpen; uniform vec3 uSnowTint,uLit; ${NOISE}${SKY}
 float crack(vec2 p){ vec2 i=floor(p),f=fract(p); float d1=9.,d2=9.;
   for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){ vec2 g=vec2(x,y); vec2 o=g+h22(i+g)-f; float d=dot(o,o); if(d<d1){d2=d1;d1=d;} else if(d<d2) d2=d; }
   return sqrt(d2)-sqrt(d1); }
 void main(){
   vec3 v=normalize(cameraPosition-vW); float dist=distance(cameraPosition,vW);
   vec2 p=vW.xz;
+  // Snow lit like the rest of the valley. It clears in a ring, outwards from where the camera is heading.
+  float bare=1.; vec3 cover=vec3(0.);
+  if(uOpen<1.){
+    cover=uSnowTint*(.86+.12*(vn2(p*vec2(.9,2.6))*.6+vn2(p*vec2(3.,7.))*.2))*uLit+uSkyMid*.05;
+    bare=smoothstep(6.,-16.,length((p-vec2(0.,82.))*vec2(1.25,1.))+(fbm2(p*.09+5.)-.5)*52.+(vn2(p*.7)-.5)*7.-uOpen*250.+42.);
+    if(bare<=0.){ gl_FragColor=vec4(applyFog(cover,vW,uDens),1.); return; }
+  }
   float drift=fbm2(p*vec2(.035,.09)+2.); float snow=smoothstep(.50,.68,drift+fbm2(p*.5)*.16-.05);
   float warp=fbm2(p*.22)*2.2;
   float c1=crack(p*.085+warp*.18), c2=crack(p*.31+warp*.3);
@@ -40,7 +47,7 @@ void main(){
   ice+=uSkyMid*line*.75+uSnowTint*line*line*.16;
   float bub=smoothstep(.80,.93,vn2(p*2.4))*lod; ice+=uSkyMid*bub*.14;
   vec3 sn=uSnowTint*(uSkyMid*.62+uSkyLow*.36);
-  vec3 col=mix(ice,sn,snow*.72);
+  vec3 col=mix(cover,mix(ice,sn,snow*.72),bare);
   gl_FragColor=vec4(applyFog(col,vW,uDens),1.);
 }`,
     })

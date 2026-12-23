@@ -130,7 +130,9 @@ vec3 bump(vec3 n,float h,float k){
   vec3 p=-vViewPosition; vec3 dx=dFdx(p),dy=dFdy(p);
   vec3 r1=cross(dy,n),r2=cross(n,dx); float det=dot(dx,r1);
   vec3 g=sign(det)*(dFdx(h)*r1+dFdy(h)*r2);
-  return normalize(abs(det)*n-k*g);
+  // On a face seen exactly edge-on nothing is left to normalise, and one broken pixel would spread through the ice and the glow.
+  vec3 r=abs(det)*n-k*g; float l=dot(r,r);
+  return l>1e-24?r*inversesqrt(l):n;
 }
 ${o.fHead ?? ''}`,
       )

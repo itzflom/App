@@ -3,16 +3,17 @@ import type { Anchor, Frame } from '../scene/engine'
 import type { Counts } from '../content'
 import { KEEPERS } from '../content'
 
-interface Spec { id: Anchor; dx: number; dy: number; text: string; sub?: string; node?: 0 | 1; pet?: boolean }
+/** `tall` replaces `dy` on upright screens, where the usual spot has something bright behind it. */
+interface Spec { id: Anchor; dx: number; dy: number; tall?: number; text: string; sub?: string; node?: 0 | 1; pet?: boolean }
 
 const specs = (c: Counts | null): Spec[] => [
   { id: 'roof', dx: 92, dy: -58, text: 'Xieshan roof', sub: c ? `${c.tiles.toLocaleString('en')} tiles` : '' },
-  { id: 'lantern', dx: 104, dy: 62, text: 'Paper lanterns', sub: c ? `${c.lanterns} lit at dusk` : '' },
+  { id: 'lantern', dx: 104, dy: 62, tall: 120, text: 'Paper lanterns', sub: c ? `${c.lanterns} lit at dusk` : '' },
   { id: 'tree', dx: -70, dy: -84, text: 'Winter plum', sub: c ? `${c.blossoms.toLocaleString('en')} blossoms` : '' },
   { id: 'ice', dx: 96, dy: -66, text: 'Frozen breath', sub: 'ior 1.31' },
   { id: 'node0', dx: -52, dy: -64, text: `01 // ${KEEPERS[0].name}`, sub: KEEPERS[0].gloss, node: 0 },
   { id: 'node1', dx: 52, dy: -64, text: `02 // ${KEEPERS[1].name}`, sub: KEEPERS[1].gloss, node: 1 },
-  { id: 'dragon', dx: 104, dy: -46, text: 'Say hello', sub: 'It has no teeth', pet: true },
+  { id: 'dragon', dx: 104, dy: -46, tall: 78, text: 'Say hello', sub: 'It has no teeth', pet: true },
 ]
 
 export interface AnnotationsHandle { update(f: Frame): void }
@@ -38,8 +39,9 @@ export const Annotations = forwardRef<AnnotationsHandle, { counts: Counts | null
           const flip = s.dx < 0
           const w = el.offsetWidth
           let ex = a.x + s.dx * k
-          const dy = s.pet && f.w / f.h < 0.9 ? 78 : s.dy * k
-          const ey = Math.min(f.h - 190, Math.max(84, a.y + dy))
+          const dy = s.tall && f.w / f.h < 0.9 ? s.tall : s.dy * k
+          // clear of the caption, which is taller in the last scene
+          const ey = Math.min(f.h - (s.pet ? 226 : 196), Math.max(84, a.y + dy))
           ex = flip ? Math.max(ex, w + 16) : Math.min(ex, f.w - w - 16)
           el.style.transform = `translate(${(flip ? ex - w : ex).toFixed(1)}px, ${ey.toFixed(1)}px) translateY(-50%)`
           const elbow = ex + (flip ? 26 : -26) * k

@@ -120,8 +120,10 @@ export const litBy = (first: number, per: number) => ({
   vHead: `uniform sampler2D tLit; varying vec2 vLit;`,
   vEnd: `{ int li=${first}+gl_InstanceID*${per}${per > 1 ? '+gl_VertexID' : ''}; vLit=mix(vec2(1.,0.),texelFetch(tLit,ivec2(li%512,li/512),0).rg,smoothstep(.7,1.,kA)); vLit.y*=vLit.y*6.; }`,
   fHead: 'varying vec2 vLit;',
-  fLight: `reflectedLight.indirectDiffuse*=vLit.x; reflectedLight.indirectSpecular*=vLit.x; reflectedLight.directDiffuse*=mix(.55,1.,vLit.x);
-reflectedLight.indirectDiffuse+=diffuseColor.rgb*vec3(1.,.47,.19)*vLit.y*uLamp*.62;`,
+  // On a face seen edge-on, anti-aliasing reads past the corners the light is stored at. Unclamped, that is a row of white sparks.
+  fLight: `vec2 li=clamp(vLit,vec2(0.),vec2(1.,6.));
+reflectedLight.indirectDiffuse*=li.x; reflectedLight.indirectSpecular*=li.x; reflectedLight.directDiffuse*=mix(.55,1.,li.x);
+reflectedLight.indirectDiffuse+=diffuseColor.rgb*vec3(1.,.47,.19)*li.y*uLamp*.62;`,
 })
 const lit = (e: Enrich, key: string, first: number, per: number): Enrich => {
   const l = litBy(first, per)

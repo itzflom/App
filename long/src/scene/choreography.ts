@@ -54,6 +54,38 @@ export function pose(p: number, eye: THREE.Vector3, target: THREE.Vector3) {
   return track(p, (k) => k.f)
 }
 
+/**
+ * Flights keep an even pace to the eye. Where the camera turns hard, like over the cliff edge, the same stretch
+ * of path counts for more, so it takes longer. `pace` measures a position that way and `unpace` turns it back.
+ */
+const STEPS = 1000
+const PACE = (() => {
+  const e = new THREE.Vector3(), t = new THREE.Vector3(), e0 = new THREE.Vector3(), t0 = new THREE.Vector3()
+  const cost: number[] = [], sum = [0]
+  for (let i = 0; i <= STEPS; i++) {
+    pose(i / STEPS, e, t)
+    const far = e.distanceTo(t)
+    t.sub(e).normalize()
+    if (i) cost.push(Math.max(1, ((t.angleTo(t0) + (0.4 * e.distanceTo(e0)) / far) * STEPS) / 14))
+    t0.copy(t)
+    e0.copy(e)
+  }
+  for (let i = 0; i < STEPS; i++) {
+    const near = cost.slice(Math.max(0, i - 14), i + 15)
+    sum.push(sum[i] + near.reduce((a, b) => a + b, 0) / near.length / STEPS)
+  }
+  return sum
+})()
+export const pace = (p: number) => {
+  const x = clamp(p) * STEPS, i = Math.min(STEPS - 1, Math.floor(x))
+  return PACE[i] + (PACE[i + 1] - PACE[i]) * (x - i)
+}
+export const unpace = (s: number) => {
+  let a = 0, b = STEPS
+  while (b - a > 1) { const m = (a + b) >> 1; if (PACE[m] <= s) a = m; else b = m }
+  return clamp((a + (s - PACE[a]) / (PACE[b] - PACE[a])) / STEPS)
+}
+
 export const actAt = (p: number) => {
   let a = 0
   WAYPOINTS.forEach((w, i) => { if (p >= w.from) a = i })

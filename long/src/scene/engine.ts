@@ -13,7 +13,7 @@ import { makeVentures, NODES } from './ventures'
 import { Dragon } from './dragon/dragon'
 import { loadAssets } from './assets'
 import { Post } from './post'
-import { actAt, pose, WAYPOINTS } from './choreography'
+import { actAt, pace, pose, unpace, WAYPOINTS } from './choreography'
 import { clamp, smooth } from './noise'
 
 export type Anchor = 'roof' | 'lantern' | 'tree' | 'ice' | 'node0' | 'node1' | 'dragon'
@@ -37,6 +37,9 @@ export interface EngineEvents {
 }
 
 const breathe = () => new Promise<void>((r) => setTimeout(r, 0))
+
+/** What the light box in makeEnvironment adds to level snow. Measured, so the snow on the lake matches the snow around it. */
+const BOX = new THREE.Color(0.74, 0.78, 0.82)
 
 export class Engine {
   gl: THREE.WebGLRenderer
@@ -331,20 +334,24 @@ export class Engine {
       gsap.timeline().to(this.s, { veil: 1, duration: 0.18 }).set(this.s, { p: at }).to(this.s, { veil: 0, duration: 0.3 })
       return
     }
-    const gap = at - this.s.p, far = Math.abs(gap)
-    if (far < 1e-5) return
+    // The lean must not get one last step in on top of the first step of the flight.
+    gsap.killTweensOf(this.s, 'p')
+    const from = this.s.p, gap = at - from
+    if (Math.abs(gap) < 1e-5) return
     this.way = Math.sign(gap)
-    const speed = this.speed * this.way
+    const a0 = pace(from), a1 = pace(at), far = Math.abs(a1 - a0)
+    const speed = this.speed * this.way * ((pace(from + 0.002) - pace(from - 0.002)) / 0.004)
     let T = Math.min(2 + far * 9.5, 7)
     if (speed > 0) T = Math.min(T, (3 * far) / speed)
-    // A cubic that leaves at the current speed (or a gentle push-off from rest) and lands with none.
+    // A cubic that leaves at the current speed and lands with none. From rest, `rate` winds it up over a third of a second.
     const m = clamp(speed ? (speed * T) / far : 0, -2, 3), a = m >= 0 ? Math.max(m, 0.6) : m
-    this.rate = 1
+    const ease = (t: number) => t * (a + t * (3 - 2 * a + t * (a - 2)))
+    this.rate = a > 0 ? clamp(m / a, 0.15, 1) : 1
     this.flight = gsap.to(this.s, {
       p: at, duration: T, overwrite: 'auto',
-      ease: (t: number) => t * (a + t * (3 - 2 * a + t * (a - 2))),
+      ease: (t: number) => (t >= 1 ? 1 : (unpace(a0 + (a1 - a0) * ease(t)) - from) / gap),
       onComplete: () => { this.flight = null; this.pull = this.push = 0; this.tail = true },
-    })
+    }).timeScale(this.rate)
   }
   /** Debug and tests: jump without easing. */
   jump(p: number) {
@@ -419,7 +426,7 @@ export class Engine {
     const deep = smooth(0.42, 0.5, p)
     U.uFogBase.value = -1 + deep * (LAKE_Y + 1)
     U.uFogFall.value = 0.035
-    U.uFogMin.value = p < 0.44 ? 0.4 : 0.4 + 0.35 * deep * (1 - smooth(0.66, 0.8, p))
+    U.uFogMin.value = 0.4 + 0.35 * smooth(0.44, 0.52, p) * (1 - smooth(0.66, 0.8, p))
     U.uInk.value.set('#22343d')
 
     // A flight at its own pace keeps the joints tight. Scrolling harder shakes them, and so does hovering.
@@ -504,7 +511,14 @@ export class Engine {
     for (const m of this.mountains.group.children) m.visible = m.userData.back ? top : p > 0.61
     this.crystals.group.visible = p >= 0.432 && p < 0.7
     this.ventures.group.visible = p > 0.6 && p < 0.9
-    this.lake.mesh.visible = p > 0.585
+    // The lake comes on under its snow while the camera is still facing the house, so nobody sees it happen.
+    this.lake.mesh.visible = p > 0.405
+    const ice = this.lake.mesh.material.uniforms, up = this.pal.hemi
+    ice.uOpen.value = smooth(0.545, 0.665, p)
+    const lit = (ice.uLit.value as THREE.Color).copy(BOX).multiplyScalar(this.pal.env)
+    for (const [c, n] of [[k.color, k.intensity * Math.max(0, this.pal.dir.y)], [up.color, up.intensity]] as const) {
+      lit.r += (c.r * n) / Math.PI; lit.g += (c.g * n) / Math.PI; lit.b += (c.b * n) / Math.PI
+    }
     this.snow.material.uniforms.uPetal.value = Math.max(smooth(0.26, 0.33, p) * (1 - smooth(0.44, 0.5, p)), smooth(0.9, 0.96, p))
     this.snow.material.uniforms.uAmt.value = smooth(0.06, 0.14, p) * (this.still ? 0.75 : 1)
     this.mist.material.uniforms.uAmt.value = smooth(0.015, 0.1, p)
@@ -535,9 +549,10 @@ export class Engine {
     const { gl } = this
     gl.info.reset()
     this.apply(dt)
-    if (this.lake.mesh.visible) {
-      const m = this.lake.mesh.material.uniforms
-      m.uDens.value = this.fog.density
+    const lake = this.lake.mesh.material.uniforms
+    lake.uDens.value = this.fog.density
+    // no mirror to draw while the ice is still covered
+    if (this.lake.mesh.visible && lake.uOpen.value > 0) {
       this.ventures.mirror(true)
       const was = this.crystals.group.visible
       const flying = this.dragon.group.visible
@@ -565,7 +580,7 @@ export class Engine {
     // Light ink needs a darker corner under the caption.
     // Dark ink over the snow gets a little mist behind it instead.
     f.uPaper.value = smooth(0.13, 0.17, this.s.p) * (1 - smooth(0.236, 0.256, this.s.p)) * 0.62
-    f.uShade.value = smooth(0.24, 0.27, this.s.p) * (1 - this.s.focus) * (this.s.p > 0.9 ? 0.74 : 0.6)
+    f.uShade.value = smooth(0.24, 0.27, this.s.p) * (1 - this.s.focus) * (0.6 + 0.14 * smooth(0.86, 0.94, this.s.p))
     f.uVeil.value = this.s.veil
     f.uVeilC.value.copy(U.uSkyLow.value)
     this.post.render()
