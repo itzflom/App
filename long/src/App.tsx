@@ -123,7 +123,7 @@ export default function App() {
         <div inert={open !== null} className="absolute inset-0 flex flex-col justify-between px-5 pt-[max(20px,env(safe-area-inset-top))] pb-[max(10px,env(safe-area-inset-bottom))] md:px-9 md:pt-7 md:pb-4">
           <header className="flex items-start justify-between">
             <Logo onClick={() => engine.current?.goTo(0)} />
-            <div className={`flex gap-5 ${open !== null ? 'invisible' : ''}`}>
+            <div className={`flex gap-5 transition-[opacity,visibility] duration-300 ${open !== null ? 'invisible opacity-0' : ''}`}>
               {less ? (
                 <button type="button" aria-pressed={!calm} onClick={() => move(!calm)} className="label pointer-events-auto -m-2 min-h-11 p-2">Motion: {calm ? 'Off' : 'On'}</button>
               ) : null}
