@@ -1,0 +1,89 @@
+@import 'tailwindcss';
+
+@font-face {
+  font-family: 'Long Brush';
+  src: url('./fonts/brush.woff2') format('woff2');
+  font-display: swap;
+}
+
+/* A phone with the browser bars showing: there is no room for a row of its own above the last title. */
+@custom-variant short (@media (max-width: 767px) and (max-height: 739px));
+
+@theme {
+  --font-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  --font-display: 'Host Grotesk Variable', 'Helvetica Neue', Arial, sans-serif;
+  --font-brush: 'Long Brush', 'Songti SC', 'STKaiti', serif;
+  --color-ink: var(--ink);
+  --color-night: #0b1219;
+  --color-snow: #eef1f7;
+  --color-plum: #c9705f;
+  --color-lamp: #ffc27a;
+}
+
+:root {
+  --ink: #1a2830;
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: #dfe3dc;
+}
+
+body {
+  font-family: var(--font-display);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 1.5px solid currentColor;
+  outline-offset: 4px;
+  border-radius: 2px;
+}
+
+@utility label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+/* rail: dashes that run while you are moving */
+@keyframes dash {
+  to {
+    background-position: 12px 0;
+  }
+}
+@utility dashes {
+  background-image: repeating-linear-gradient(90deg, currentColor 0 8px, transparent 8px 12px);
+  background-size: 12px 100%;
+}
+@keyframes bar {
+  0%,
+  100% {
+    transform: scaleY(0.25);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+:root:not([data-calm]) {
+  .dashes[data-run='true'] {
+    animation: dash 0.6s linear infinite;
+  }
+  .bars[data-on='true'] > i {
+    animation: bar var(--d) ease-in-out infinite;
+  }
+}
