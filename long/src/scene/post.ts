@@ -35,7 +35,7 @@ vec3 tone(vec3 c){ float st=.8-.04,d=.15; float x=min(c.r,min(c.g,c.b)); float o
   float dd=1.-st; float np=1.-dd*dd/(p+dd-st); c*=np/p; float g=1.-1./(d*(p-np)+1.); return mix(c,vec3(np),g); }
 void main(){
   vec2 c=vUv-.5; float r2=dot(c*vec2(uAsp,1.),c*vec2(uAsp,1.));
-  vec2 ca=c*r2*(.0035+uVel*.022);
+  vec2 ca=c*r2*(.0018+uVel*.016);
   vec3 col=vec3(texture2D(t,vUv+ca).r,texture2D(t,vUv).g,texture2D(t,vUv-ca).b);
   col+=texture2D(b,vUv).rgb*uBloom;
   col*=uExp; col*=1.-r2*.42;

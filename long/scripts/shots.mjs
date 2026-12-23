@@ -23,8 +23,9 @@ page.on('console', (m) => ['error', 'warning'].includes(m.type()) && !/GPU stall
 page.on('pageerror', (e) => console.log('pageerror', e.message, e.stack?.slice(0, 600)))
 page.setDefaultTimeout(240000)
 const t0 = Date.now()
+if (flags.includes('reduced')) await page.addInitScript(() => localStorage.setItem('long-motion', 'cut'))
 await page.goto(url)
-await page.waitForFunction(() => window.scene && !document.querySelector('[role=status]'), null, { timeout: 240000 })
+await page.waitForFunction(() => window.scene && !document.querySelector('[data-loader]'), null, { timeout: 240000 })
 console.log('ready in', Date.now() - t0, 'ms')
 for (const p of ps.split(',')) {
   const s = await page.evaluate(async (p) => {

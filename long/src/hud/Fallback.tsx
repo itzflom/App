@@ -1,8 +1,13 @@
 import { BRAND, DISCLAIMER, KEEPERS } from '../content'
 import { Mark } from './Logo'
 
-/** Shown when WebGL cannot start. Same story, no canvas. */
-export function Fallback() {
+const WHY = {
+  webgl: 'The 3D walk needs WebGL, and this browser could not start it. Turning on hardware acceleration usually fixes that.',
+  load: 'Part of the 3D walk did not load. Reloading the page usually fixes that.',
+}
+
+/** Shown when the scene cannot start. Same story, no canvas. */
+export function Fallback({ why }: { why: keyof typeof WHY }) {
   return (
     <main data-scrollable className="h-full overflow-y-auto bg-[linear-gradient(#0a1118,#1f2d37_60%,#46545e)] text-snow">
       <div className="mx-auto grid min-h-full max-w-5xl content-between gap-14 px-6 py-8 md:px-10">
@@ -18,7 +23,7 @@ export function Fallback() {
             <path d="M0 214h600v6H0z" fill="#eef1f7" />
           </svg>
           <h1 className="max-w-[16ch] text-[40px] leading-[1.02] font-medium tracking-[-0.03em] md:text-[56px]">{BRAND.mission}</h1>
-          <p className="mt-5 max-w-[48ch] text-[16px] leading-[1.6]">The 3D walk needs WebGL, and this browser could not start it. Turning on hardware acceleration usually fixes that. Here is the short version.</p>
+          <p className="mt-5 max-w-[48ch] text-[16px] leading-[1.6]">{WHY[why]} Here is the short version.</p>
         </div>
         <div className="grid gap-10 md:grid-cols-2">
           {KEEPERS.map((k) => (

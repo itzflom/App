@@ -61,8 +61,24 @@ export class Engine {
   private alive = true
   private last = 0
   private time = 0
-  /** Scroll: `goal` jumps with input, `p` chases it through GSAP. */
-  private goal = 0
+  // Scroll state. `s.p` is the position along the path and GSAP moves it.
+  private home = 0
+  private to = 0
+  private way = 1
+  private flight: gsap.core.Tween | null = null
+  private idle: gsap.core.Tween | null = null
+  /** Pixels scrolled since the last flight, and extra speed asked for during one. */
+  private pull = 0
+  private push = 0
+  private rate = 1
+  /** Progress per second, for handing a scroll over to a flight without a jerk. */
+  private speed = 0
+  private lastP = 0
+  private lock = 0
+  /** After landing, the last of a trackpad's momentum should not start the next flight. */
+  private tail = false
+  private wheelAt = 0
+  private spent = false
   private s = { p: 0, focus: 0, burst: 0, veil: 0 }
   private prevP = 0
   private vel = 0
@@ -77,8 +93,9 @@ export class Engine {
   private still: boolean
   private dpr = 1
   private slow = 0
+  private tried: { fps: number; act: number; dpr: number } | null = null
+  private misses = 0
   private low: boolean
-  private stepLock = 0
   private shadowKey = ''
   private ready = false
   private eye = new THREE.Vector3()
@@ -90,6 +107,8 @@ export class Engine {
 
   constructor(private canvas: HTMLCanvasElement, private on: EngineEvents, reduced: boolean) {
     this.still = reduced
+    // A slow frame should pause a flight for a moment, never skip part of it.
+    gsap.ticker.lagSmoothing(180, 34)
     this.gl = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false })
     this.gl.toneMapping = THREE.NoToneMapping
     this.gl.outputColorSpace = THREE.LinearSRGBColorSpace
@@ -143,7 +162,7 @@ export class Engine {
     this.ventures = makeVentures(this.house.lanternGeometry())
     scene.add(this.crystals.group, this.lake.mesh, this.ventures.group)
     await say(0.78, 'Waking the dragon')
-    this.dragon = new Dragon(assets)
+    this.dragon = new Dragon(assets, this.low)
     scene.add(this.dragon.group)
 
     // lights
@@ -155,13 +174,19 @@ export class Engine {
     k.shadow.normalBias = 0.035
     k.shadow.radius = 3
     scene.add(this.face)
-    await say(0.9, 'Hanging the moon')
+    await say(0.86, 'Waking the dragon')
     this.makeEnvironment()
     this.resize()
     this.bind()
     this.apply(0)
-    await say(0.97, 'Lighting lanterns')
-    this.render(0.016)
+    // Visit every scene once behind the loader, so nothing has to compile or upload in the middle of a flight.
+    const stops = [0.09, 0.14, 0.3, 0.355, 0.44, 0.52, 0.6, 0.64, 0.745, 0.88, 0.96, 1, 0]
+    for (const [i, p] of stops.entries()) {
+      await say(0.9 + (0.09 * i) / stops.length, i < 4 ? 'Lighting lanterns' : i < 8 ? 'Polishing the ice' : 'Hanging the moon')
+      this.jump(p)
+      if (p === 1) this.dragon.mood.puff = 0.5
+      this.render(0.016)
+    }
     this.on.progress(1, 'Ready')
     this.ready = true
     this.on.ready({ ...this.house.counts, blossoms: this.tree.tips })
@@ -205,27 +230,31 @@ export class Engine {
       if (inUi(e)) return
       e.preventDefault()
       const d = e.deltaY * (e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? innerHeight : 1)
-      this.nudge(clamp(d, -160, 160) / 9200, Math.sign(d))
+      const now = performance.now()
+      if (now - this.wheelAt > 120 || Math.abs(d) >= 30) this.tail = this.spent = false
+      this.wheelAt = now
+      if (!this.tail) this.scroll(clamp(d, -160, 160), false)
     }, { passive: false })
-    let ty = 0, moved = 0
-    this.listen(window, 'touchstart', (e: TouchEvent) => { ty = e.touches[0].clientY; moved = 0 }, { passive: true })
+    let ty = 0
+    this.listen(window, 'touchstart', (e: TouchEvent) => { ty = e.touches[0].clientY; this.pull = 0; this.spent = false }, { passive: true })
     this.listen(window, 'touchmove', (e: TouchEvent) => {
       if (inUi(e)) return
       e.preventDefault()
       const y = e.touches[0].clientY
-      moved += ty - y
-      if (this.still) { if (Math.abs(moved) > 60) { this.nudge(0, Math.sign(moved)); moved = 0 } }
-      else this.nudge((ty - y) / 3900, 0)
+      this.scroll(ty - y, true)
       ty = y
     }, { passive: false })
+    for (const up of ['touchend', 'touchcancel']) this.listen(window, up, () => this.drop())
     this.listen(window, 'keydown', (e: KeyboardEvent) => {
       if ((e.target as Element).closest?.('input,textarea,[role=dialog]')) return
-      const btn = (e.target as Element).closest?.('button,a')
       const k = e.key
-      if (k === 'ArrowDown' || k === 'PageDown' || (k === ' ' && !e.shiftKey && !btn)) this.key(e, k === 'ArrowDown' ? 0.03 : 0.09, 1)
-      else if (k === 'ArrowUp' || k === 'PageUp' || (k === ' ' && !btn)) this.key(e, k === 'ArrowUp' ? -0.03 : -0.09, -1)
-      else if (k === 'Home') { e.preventDefault(); this.goTo(0) }
-      else if (k === 'End') { e.preventDefault(); this.goTo(WAYPOINTS.length - 1) }
+      if (k === ' ' && (e.target as Element).closest?.('button,a')) return
+      const dir = k === 'ArrowDown' || k === 'PageDown' || (k === ' ' && !e.shiftKey) ? 1 : k === 'ArrowUp' || k === 'PageUp' || k === ' ' ? -1 : 0
+      if (dir) this.step(dir)
+      else if (k === 'Home') this.goTo(0)
+      else if (k === 'End') this.goTo(WAYPOINTS.length - 1)
+      else return
+      e.preventDefault()
     })
     this.listen(window, 'pointermove', (e: PointerEvent) => {
       this.pointer.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1)
@@ -244,45 +273,98 @@ export class Engine {
     this.listen(this.canvas, 'webglcontextlost', (e: Event) => { e.preventDefault(); this.on.lost() })
     this.listen(document, 'visibilitychange', () => { this.last = performance.now() })
   }
-  private key(e: Event, d: number, dir: number) {
-    e.preventDefault()
-    this.nudge(d, dir)
+
+  /** The next waypoint on that side of the camera, or -1. */
+  private beyond(dir: number) {
+    const p = this.s.p, slack = this.flight ? 1e-4 : 0.004
+    return dir > 0 ? WAYPOINTS.findIndex((w) => w.at > p + slack) : WAYPOINTS.findLastIndex((w) => w.at < p - slack)
   }
-  private nudge(d: number, dir: number) {
-    if (this.s.focus > 0.01) return
-    if (this.still) {
-      // Reduced motion: one gesture, one waypoint, a short cross-fade.
-      const now = performance.now()
-      if (!dir || now - this.stepLock < 650) return
-      this.stepLock = now
-      this.goTo(clamp(actAt(this.goal) + dir, 0, WAYPOINTS.length - 1))
+  /**
+   * One scroll gesture, one scene. The first few pixels only lean the camera. Past that it flies the rest
+   * of the way by itself. More scrolling hurries the flight, and scrolling back turns it round.
+   */
+  private scroll(px: number, finger: boolean) {
+    if (this.s.focus > 0.01 || !px || this.spent || performance.now() < this.lock) return
+    const dir = Math.sign(px)
+    if (this.flight && dir === this.way) {
+      this.pull = 0
+      this.push = Math.min(1.5, this.push + Math.abs(px) * 0.0022)
       return
     }
-    this.scrollTo(clamp(this.goal + d), 1.15, 'power3.out')
+    this.pull = this.pull * dir < 0 ? px : this.pull + px
+    const next = this.beyond(dir)
+    if (next < 0) return
+    if (Math.abs(this.pull) > (finger ? 70 : 24)) { this.spent = finger && this.still; this.goTo(next); return }
+    if (this.flight || this.still) return
+    gsap.to(this.s, { p: clamp(WAYPOINTS[this.home].at + this.pull / 9000), duration: 0.5, ease: 'power3.out', overwrite: 'auto' })
+    this.idle?.kill()
+    if (!finger) this.idle = gsap.delayedCall(0.25, () => this.rest())
   }
-  private scrollTo(p: number, duration: number, ease: string) {
-    this.goal = p
-    gsap.to(this.s, { p, duration, ease, overwrite: 'auto' })
+  /** The finger lifts: a real swipe carries on, a wobble drifts back. */
+  private drop() {
+    const dir = Math.sign(this.pull)
+    const next = Math.abs(this.pull) > 24 && !(this.flight && dir === this.way) ? this.beyond(dir) : -1
+    if (next >= 0) this.goTo(next)
+    else this.rest()
   }
+  private rest() {
+    this.pull = 0
+    if (!this.flight && !this.still) gsap.to(this.s, { p: WAYPOINTS[this.home].at, duration: 0.9, ease: 'power2.inOut', overwrite: 'auto' })
+  }
+  /** Keyboard: one scene on or back. */
+  private step(dir: number) {
+    if (this.s.focus > 0.01 || performance.now() < this.lock) return
+    if (this.flight && dir === this.way) { this.push = Math.min(1.5, this.push + 0.5); return }
+    const next = this.beyond(dir)
+    if (next >= 0) this.goTo(next)
+  }
+  /** Fly along the path to a waypoint, picking up from whatever speed the camera already has. */
   goTo(i: number) {
-    const p = WAYPOINTS[i].at
+    const at = WAYPOINTS[i].at
+    this.idle?.kill()
+    this.pull = 0
+    this.home = this.to = i
     if (this.still) {
-      this.goal = p
-      gsap.timeline().to(this.s, { veil: 1, duration: 0.18 }).set(this.s, { p }).to(this.s, { veil: 0, duration: 0.3 })
+      // Reduced motion: no flight, a short fade instead.
+      this.lock = performance.now() + 800
+      this.tail = true
+      gsap.timeline().to(this.s, { veil: 1, duration: 0.18 }).set(this.s, { p: at }).to(this.s, { veil: 0, duration: 0.3 })
       return
     }
-    const d = Math.abs(p - this.s.p)
-    this.scrollTo(p, clamp(1.4 + d * 7, 1.4, 6.5), 'power2.inOut')
+    const gap = at - this.s.p, far = Math.abs(gap)
+    if (far < 1e-5) return
+    this.way = Math.sign(gap)
+    const speed = this.speed * this.way
+    let T = Math.min(2 + far * 9.5, 7)
+    if (speed > 0) T = Math.min(T, (3 * far) / speed)
+    // A cubic that leaves at the current speed (or a gentle push-off from rest) and lands with none.
+    const m = clamp(speed ? (speed * T) / far : 0, -2, 3), a = m >= 0 ? Math.max(m, 0.6) : m
+    this.rate = 1
+    this.flight = gsap.to(this.s, {
+      p: at, duration: T, overwrite: 'auto',
+      ease: (t: number) => t * (a + t * (3 - 2 * a + t * (a - 2))),
+      onComplete: () => { this.flight = null; this.pull = this.push = 0; this.tail = true },
+    })
   }
   /** Debug and tests: jump without easing. */
   jump(p: number) {
     gsap.killTweensOf(this.s, 'p')
-    this.goal = this.s.p = this.prevP = clamp(p)
+    this.flight = null
+    this.pull = this.push = this.speed = 0
+    this.s.p = this.prevP = this.lastP = clamp(p)
+    this.home = this.to = WAYPOINTS.reduce((b, w, i) => (Math.abs(w.at - p) < Math.abs(WAYPOINTS[b].at - p) ? i : b), 0)
+  }
+  /** Reduced motion on or off. */
+  calm(on: boolean) {
+    if (on === this.still) return
+    this.still = on
+    this.vel = this.s.burst = 0
+    if (on && this.flight) { this.flight.kill(); this.flight = null; this.goTo(this.to) }
   }
   focus(i: number | null) {
     if (i !== null) this.focusNode = i
     gsap.to(this.s, { focus: i === null ? 0 : 1, duration: this.still ? 0.01 : 1.5, ease: 'power3.inOut', overwrite: 'auto' })
-    if (i !== null && Math.abs(this.s.p - WAYPOINTS[3].at) > 0.04) this.scrollTo(WAYPOINTS[3].at, this.still ? 0.01 : 1.5, 'power3.inOut')
+    if (i !== null && (this.flight ? this.to !== 3 : Math.abs(this.s.p - WAYPOINTS[3].at) > 0.001)) this.goTo(3)
   }
   pet() {
     this.dragon.greet()
@@ -340,10 +422,10 @@ export class Engine {
     U.uFogMin.value = p < 0.44 ? 0.4 : 0.4 + 0.35 * deep * (1 - smooth(0.66, 0.8, p))
     U.uInk.value.set('#22343d')
 
-    // scroll speed loosens the joints a little, so does hovering
-    const v = (p - this.prevP) / Math.max(dt, 0.001)
+    // A flight at its own pace keeps the joints tight. Scrolling harder shakes them, and so does hovering.
+    const v = Math.abs(p - this.prevP) / Math.max(dt, 0.001)
     this.prevP = p
-    this.vel += (Math.min(1, Math.abs(v) * 6) - this.vel) * Math.min(1, dt * 5)
+    this.vel += (clamp((v - 0.11) * 8) - this.vel) * Math.min(1, dt * 5)
     const want = (this.hover === 'house' ? 0.62 : 0) + this.vel * 0.9
     this.s.burst += (want - this.s.burst) * Math.min(1, dt * 4)
     U.uBurst.value = this.still ? 0 : this.s.burst * smooth(0.24, 0.3, p)
@@ -497,6 +579,11 @@ export class Engine {
     const raw = now - this.last
     this.last = now
     this.time += this.still ? 0 : dt
+    this.speed += ((this.s.p - this.lastP) / Math.max(raw / 1000, 0.004) - this.speed) * 0.5
+    this.lastP = this.s.p
+    this.push *= Math.exp(-dt / 0.7)
+    this.rate += (1 + this.push - this.rate) * Math.min(1, dt * 6)
+    this.flight?.timeScale(this.rate)
     if (this.ready) this.setHover(this.s.focus > 0.05 ? this.hover : this.probe() ?? (this.pointer.x > 2 && (this.hover === 'node0' || this.hover === 'node1') ? this.hover : null))
     this.render(dt)
     this.adapt(raw)
@@ -523,17 +610,28 @@ export class Engine {
     this.on.frame({ p, ink: '#' + this.pal.ink.getHexString(), anchors: this.anchors, w: innerWidth, h: innerHeight })
   }
 
-  /** Drop resolution on machines that cannot hold frame rate. Never below 0.75. */
+  /**
+   * Drop resolution on machines that cannot hold frame rate, one step at a time and never below 0.75.
+   * A step that does not make things faster is undone: battery savers and iframes on iPhones hold pages
+   * at 30 frames a second whatever is drawn, and then a softer picture would buy nothing.
+   */
   private adapt(ms: number) {
-    if (!this.ready || ms > 400) return
+    if (!this.ready || this.misses > 1 || ms > 400) return
     this.stats.fps += (1000 / Math.max(ms, 1) - this.stats.fps) * 0.05
     this.slow = this.stats.fps < 38 ? this.slow + 1 : Math.max(0, this.slow - 2)
-    if (this.slow > 70 && this.dpr > 0.8) {
+    if (this.slow <= 70) return
+    const { fps } = this.stats, t = this.tried
+    this.slow = 1
+    if (t && (t.act !== this.act || fps < t.fps * 1.08)) {
+      // Different scenes cannot be compared, so that one only starts over.
+      if (t.act === this.act) this.misses++
+      this.dpr = t.dpr
+      this.tried = null
+    } else if (this.dpr > 0.8) {
+      this.tried = { fps, act: this.act, dpr: this.dpr }
       this.dpr = Math.max(0.75, this.dpr * 0.82)
-      this.slow = 1
-      this.resize()
-      this.slow = 1
-    }
+    } else return
+    this.resize()
   }
 
   dispose() {

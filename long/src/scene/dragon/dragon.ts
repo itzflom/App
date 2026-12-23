@@ -109,12 +109,14 @@ export class Dragon {
   private uMouthD = { value: new THREE.Vector3(0, 0, -1) }
   private puff: THREE.Points
   private fine: THREE.Object3D[] = []
+  private scales: THREE.Mesh
+  private cut: { far: THREE.InstancedBufferGeometry; near: THREE.InstancedBufferGeometry | null }
   private gaze = new THREE.Vector2()
   private nextBlink = 2
   private yawned = false
   private headQ = new THREE.Quaternion()
 
-  constructor(baked: { head: Baked; leg: Baked }) {
+  constructor(baked: { head: Baked; leg: Baked }, low = false) {
     this.tex = new THREE.DataTexture(this.data, N, 3, THREE.RGBAFormat, THREE.FloatType)
     this.tex.minFilter = this.tex.magFilter = THREE.NearestFilter
     const uSpine = { value: this.tex }
@@ -156,10 +158,9 @@ diffuseColor.rgb=mix(vec3(.006,.012,.014),plate,bBelly);`,
     body.frustumCulled = false
 
     // ---------- carp scales: a shallow shield with a gilt rim ----------
-    const sg = new THREE.InstancedBufferGeometry()
-    {
+    const shield = (U: number, W: number, inst?: THREE.InstancedBufferAttribute) => {
+      const g = new THREE.InstancedBufferGeometry()
       const p: number[] = [], id: number[] = [], e: number[] = []
-      const U = 7, W = 8
       for (let i = 0; i <= U; i++) for (let j = 0; j <= W; j++) {
         const u = i / U, v = (j / W) * 2 - 1
         const w = u < 0.4 ? 0.57 : 0.57 * Math.sqrt(Math.max(0, 1 - Math.pow((u - 0.4) / 0.6, 2.1)))
@@ -170,10 +171,15 @@ diffuseColor.rgb=mix(vec3(.006,.012,.014),plate,bBelly);`,
         const a = i * (W + 1) + j
         id.push(a, a + W + 1, a + 1, a + 1, a + W + 1, a + W + 2)
       }
-      sg.setAttribute('position', new THREE.Float32BufferAttribute(p, 3))
-      sg.setAttribute('aE', new THREE.Float32BufferAttribute(e, 1))
-      sg.setIndex(id)
-      sg.computeVertexNormals()
+      g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3))
+      g.setAttribute('aE', new THREE.Float32BufferAttribute(e, 1))
+      g.setIndex(id)
+      g.computeVertexNormals()
+      if (inst) { g.setAttribute('aI', inst); g.instanceCount = inst.count }
+      return g
+    }
+    let rows: THREE.InstancedBufferAttribute
+    {
       const r = rng(88)
       const inst: number[] = []
       let s = 0.004, row = 0
@@ -189,9 +195,10 @@ diffuseColor.rgb=mix(vec3(.006,.012,.014),plate,bBelly);`,
         s += (0.78 * SCALE * Math.max(0.24, R) * ((span * 2) / cols)) / LENGTH
         row++
       }
-      sg.setAttribute('aI', new THREE.InstancedBufferAttribute(new Float32Array(inst), 4))
-      sg.instanceCount = inst.length / 4
+      rows = new THREE.InstancedBufferAttribute(new Float32Array(inst), 4)
     }
+    // The full scale is only worth its triangles up close, on a big screen.
+    this.cut = { far: shield(4, 4, rows), near: low ? null : shield(7, 8, rows) }
     const scaleMat = enrich(new THREE.MeshPhysicalMaterial({ roughness: 0.42, metalness: 0, clearcoat: 0.55, clearcoatRoughness: 0.28, side: THREE.DoubleSide }), {
       key: 'dragon-scale',
       uniforms: { uSpine },
@@ -217,7 +224,7 @@ diffuseColor.rgb=mix(c,vec3(.50,.315,.12)*(.75+.5*vR),rim*mix(.35,.85,smoothstep
       fNormal: 'normal=bump(normal,ridge*.010+smoothstep(.74,.86,vE)*.02,1.);',
       fLight: 'float so=mix(.18,1.,smoothstep(.05,.6,vU)); reflectedLight.indirectDiffuse*=so; reflectedLight.indirectSpecular*=so; reflectedLight.directSpecular*=so;',
     })
-    const scales = new THREE.Mesh(sg, scaleMat)
+    const scales = (this.scales = new THREE.Mesh(this.cut.far, scaleMat))
     scales.frustumCulled = false
 
     // ---------- flame crest: one ribbon from nape to tail ----------
@@ -490,6 +497,7 @@ a*=vA; if(a<.004) discard; gl_FragColor=vec4(vP>.5?mix(vec3(.70,.50,.48),vec3(.8
       if (act < 2) this.yawned = false
       return
     }
+    this.scales.geometry = p > 0.86 && this.cut.near ? this.cut.near : this.cut.far
     const t = still ? 0 : time
     let head: number
     if (act === 2) {

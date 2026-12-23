@@ -13,7 +13,22 @@ npm install
 npm run dev        # http://localhost:5173, add ?debug for draw calls and frame rate
 npm run build      # type check, then dist/
 npm run shots      # screenshots of every act from dist/ (needs Playwright)
+npm run check      # scroll, touch, keyboard, reduced motion and no-WebGL checks on dist/ (needs Playwright)
 ```
+
+## Put it online for free
+
+**GitHub Pages.** `.github/workflows/pages.yml` is already set up. In the repository, go to Settings > Pages and set Source to GitHub Actions. Every change to `long/` on the default branch is then published to `https://<your username>.github.io/<repository>/`.
+
+**Cloudflare Pages, Vercel or Netlify.** Import the repository and set the root directory to `long`, the build command to `npm run build` and the output folder to `dist`.
+
+A visit downloads about 7 MB the first time. GitHub Pages allows roughly 100 GB a month.
+
+`npm run build:claude` makes `dist-claude/`, a version for claude.ai pages. They do not serve `.glb` or `.bin` files to people on a public link, so that build keeps them inside the script.
+
+## How scrolling works
+
+One swipe, wheel tick or arrow key starts a flight to the next scene. More scrolling hurries it and scrolling back turns it round. The timing is in `goTo` in `src/scene/engine.ts`. Every scene is drawn once behind the loader, so nothing has to compile in the middle of a flight.
 
 ## Change things
 
@@ -48,7 +63,7 @@ node scripts/dump-house.mjs $H && $B blender/bake_house.py $H src/assets
 
 ## Accessibility and fallbacks
 
-- With reduced motion on, nothing tumbles and each scroll gesture cuts to the next waypoint.
+- If the device asks for reduced motion, the page asks once whether to fly or cut between scenes, and shows a Motion switch next to Sound. With Cut, nothing tumbles and scenes change with a short fade.
 - Arrow keys, Page Up/Down, Space, Home and End all move through the page. The project drawer traps focus and closes with Escape.
 - If WebGL cannot start, a static page with the same content appears.
 - On slow machines the render resolution drops by itself.

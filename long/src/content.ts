@@ -21,6 +21,14 @@ export const CAPTIONS: { title: string; body: (c: Counts | null) => string }[] =
   { title: 'Lóng', body: () => 'Eleven hundred years old and not one tooth. Say hello to the dragon.' },
 ]
 
+/** Asked once, and only when the visitor's device has Reduce Motion on. */
+export const MOTION = {
+  title: 'Your device is set to reduce motion',
+  body: 'This page flies a camera from scene to scene as you scroll. It can also just cut between them.',
+  fly: 'Fly between scenes',
+  cut: 'Cut between scenes',
+}
+
 export interface Keeper {
   no: string
   name: string

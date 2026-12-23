@@ -1,11 +1,12 @@
-import { useEffect, useRef } from 'react'
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
+import { useContext, useEffect, useRef } from 'react'
+import { AnimatePresence, motion } from 'framer-motion'
+import { Calm } from './motion'
 import { KEEPERS } from '../content'
 
 const ease = [0.22, 1, 0.36, 1] as const
 
 export function Drawer({ open, onClose, onSwitch }: { open: 0 | 1 | null; onClose: () => void; onSwitch: () => void }) {
-  const still = useReducedMotion()
+  const still = useContext(Calm)
   const box = useRef<HTMLDivElement>(null)
   const close = useRef<HTMLButtonElement>(null)
   useEffect(() => {

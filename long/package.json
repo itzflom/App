@@ -6,9 +6,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:claude": "tsc --noEmit && vite build --mode claude",
     "preview": "vite preview",
     "shots": "node scripts/shots.mjs",
-    "check": "node scripts/check.mjs motion && node scripts/check.mjs reduced && node scripts/check.mjs touch && node scripts/check.mjs fallback"
+    "check": "node scripts/check.mjs motion reduced touch keys fallback"
   },
   "dependencies": {
     "@fontsource-variable/host-grotesk": "^5.3.1",

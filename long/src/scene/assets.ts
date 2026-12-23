@@ -25,6 +25,14 @@ export interface Assets {
   snowLight: THREE.Texture
 }
 
+/** The claude.ai build carries these files inside the script as data: URLs, which fetch may not be allowed to open there. */
+const bytes = async (u: string): Promise<ArrayBuffer> => {
+  if (u.startsWith('data:')) return Uint8Array.from(atob(u.slice(u.indexOf(',') + 1)), (c) => c.charCodeAt(0)).buffer
+  const r = await fetch(u)
+  if (!r.ok) throw new Error(`${u} answered ${r.status}`)
+  return r.arrayBuffer()
+}
+
 export async function loadAssets(aniso: number): Promise<Assets> {
   const tl = new THREE.TextureLoader(), gl = new GLTFLoader()
   const tex = async (u: string, srgb = false) => {
@@ -36,8 +44,8 @@ export async function loadAssets(aniso: number): Promise<Assets> {
   }
   const mesh = async (u: string) => {
     let g: THREE.BufferGeometry | null = null
-    ;(await gl.loadAsync(u)).scene.traverse((o) => { if ((o as THREE.Mesh).isMesh) g = (o as THREE.Mesh).geometry })
-    if (!g) throw new Error(`No mesh in ${u}`)
+    ;(await gl.parseAsync(await bytes(u), '')).scene.traverse((o) => { if ((o as THREE.Mesh).isMesh) g = (o as THREE.Mesh).geometry })
+    if (!g) throw new Error('No mesh in the file')
     ;(g as THREE.BufferGeometry).computeVertexNormals()
     return g as THREE.BufferGeometry
   }
@@ -46,7 +54,7 @@ export async function loadAssets(aniso: number): Promise<Assets> {
     return { geometry, color, normal, orm }
   }
   const light = async () => {
-    const raw = new Uint8Array(await (await fetch(houseLight)).arrayBuffer())
+    const raw = new Uint8Array(await bytes(houseLight))
     const w = 512, h = Math.ceil(raw.length / 2 / w), d = new Uint8Array(w * h * 2)
     d.set(raw)
     const t = new THREE.DataTexture(d, w, h, THREE.RGFormat, THREE.UnsignedByteType)

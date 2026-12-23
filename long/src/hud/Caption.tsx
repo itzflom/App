@@ -1,10 +1,12 @@
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
+import { useContext } from 'react'
+import { AnimatePresence, motion } from 'framer-motion'
+import { Calm } from './motion'
 import { CAPTIONS, DISCLAIMER, SOCIALS, type Counts } from '../content'
 
 const ease = [0.22, 1, 0.36, 1] as const
 
 export function Caption({ act, counts, hidden }: { act: number; counts: Counts | null; hidden: boolean }) {
-  const still = useReducedMotion()
+  const still = useContext(Calm)
   const c = CAPTIONS[act]
   const end = act === CAPTIONS.length - 1
   return (
@@ -19,7 +21,7 @@ export function Caption({ act, counts, hidden }: { act: number; counts: Counts |
           exit={{ opacity: 0, transition: { duration: still ? 0.01 : 0.25 } }}
           transition={{ staggerChildren: still ? 0 : 0.06 }}
         >
-          {end ? <Etymology still={!!still} /> : null}
+          {end ? <Etymology still={still} /> : null}
           <h2 className={`font-display font-medium tracking-[-0.03em] text-balance ${end ? 'text-[44px] leading-[0.95] md:text-[64px]' : 'text-[26px] leading-[1.08] md:text-[32px]'}`}>
             {c.title.split(' ').map((w, i) => (
               <span key={i}>
