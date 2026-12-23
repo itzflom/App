@@ -1,0 +1,554 @@
+import * as THREE from 'three'
+import gsap from 'gsap'
+import { U } from './shading'
+import { Palette } from './palette'
+import { makeMist, makeMountains, makeSky, makeSnow, MOON } from './sky'
+import { makePines, makeTerrain, LAKE_Y } from './terrain'
+import { BAKE } from './parts'
+import { buildHouse } from './house'
+import { makeTree } from './tree'
+import { makeCrystals } from './crystals'
+import { Lake } from './lake'
+import { makeVentures, NODES } from './ventures'
+import { Dragon } from './dragon/dragon'
+import { loadAssets } from './assets'
+import { Post } from './post'
+import { actAt, pose, WAYPOINTS } from './choreography'
+import { clamp, smooth } from './noise'
+
+export type Anchor = 'roof' | 'lantern' | 'tree' | 'ice' | 'node0' | 'node1' | 'dragon'
+export interface AnchorState { x: number; y: number; a: number }
+export interface Frame {
+  p: number
+  ink: string
+  anchors: Record<Anchor, AnchorState>
+  w: number
+  h: number
+}
+export interface EngineEvents {
+  progress(k: number, note: string): void
+  ready(counts: { timbers: number; tiles: number; lanterns: number; blossoms: number }): void
+  act(i: number): void
+  frame(f: Frame): void
+  hover(what: 'house' | 'node0' | 'node1' | 'dragon' | null): void
+  chime(kind: 'waypoint' | 'shard' | 'dragon', n: number): void
+  pick(node: number): void
+  lost(): void
+}
+
+const breathe = () => new Promise<void>((r) => setTimeout(r, 0))
+
+export class Engine {
+  gl: THREE.WebGLRenderer
+  scene = new THREE.Scene()
+  cam = new THREE.PerspectiveCamera(38, 1, 0.1, 900)
+  stats = { calls: 0, tris: 0, fps: 60 }
+  private pal = new Palette()
+  private fog = new THREE.FogExp2('#dfe3dc', 0.01)
+  private post!: Post
+  private lake!: Lake
+  private dragon!: Dragon
+  private crystals!: ReturnType<typeof makeCrystals>
+  private ventures!: ReturnType<typeof makeVentures>
+  private house!: ReturnType<typeof buildHouse>
+  private tree!: ReturnType<typeof makeTree>
+  private pines!: ReturnType<typeof makePines>
+  private mountains!: ReturnType<typeof makeMountains>
+  private mist!: ReturnType<typeof makeMist>
+  private snow!: ReturnType<typeof makeSnow>
+  private face = new THREE.PointLight('#ffe0bd', 0, 60, 1.6)
+  private raf = 0
+  private alive = true
+  private last = 0
+  private time = 0
+  /** Scroll: `goal` jumps with input, `p` chases it through GSAP. */
+  private goal = 0
+  private s = { p: 0, focus: 0, burst: 0, veil: 0 }
+  private prevP = 0
+  private vel = 0
+  private act = -1
+  private focusNode = 0
+  private mouse = new THREE.Vector2()
+  private par = new THREE.Vector2()
+  private hover: Parameters<EngineEvents['hover']>[0] = null
+  private ray = new THREE.Raycaster()
+  private pointer = new THREE.Vector2(9, 9)
+  private houseHit = new THREE.Mesh(new THREE.BoxGeometry(17, 12, 14), new THREE.MeshBasicMaterial())
+  private still: boolean
+  private dpr = 1
+  private slow = 0
+  private low: boolean
+  private stepLock = 0
+  private shadowKey = ''
+  private ready = false
+  private eye = new THREE.Vector3()
+  private tgt = new THREE.Vector3()
+  private anchors: Record<Anchor, AnchorState> = {
+    roof: { x: 0, y: 0, a: 0 }, lantern: { x: 0, y: 0, a: 0 }, tree: { x: 0, y: 0, a: 0 }, ice: { x: 0, y: 0, a: 0 },
+    node0: { x: 0, y: 0, a: 0 }, node1: { x: 0, y: 0, a: 0 }, dragon: { x: 0, y: 0, a: 0 },
+  }
+
+  constructor(private canvas: HTMLCanvasElement, private on: EngineEvents, reduced: boolean) {
+    this.still = reduced
+    this.gl = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false })
+    this.gl.toneMapping = THREE.NoToneMapping
+    this.gl.outputColorSpace = THREE.LinearSRGBColorSpace
+    this.gl.shadowMap.enabled = true
+    this.gl.shadowMap.type = THREE.PCFShadowMap
+    this.gl.shadowMap.autoUpdate = false
+    this.gl.transmissionResolutionScale = matchMedia('(pointer: coarse)').matches ? 0.6 : 0.9
+    this.gl.info.autoReset = false
+    this.low = matchMedia('(pointer: coarse)').matches || innerWidth < 700
+    this.scene.fog = this.fog
+    this.houseHit.position.set(0, 5.5, 0)
+    this.houseHit.updateMatrixWorld()
+    this.resize()
+  }
+
+  async build() {
+    const say = async (k: number, note: string) => {
+      this.on.progress(k, note)
+      await breathe()
+      if (!this.alive) throw new Error('disposed')
+    }
+    const { scene } = this
+    const loading = loadAssets(Math.min(8, this.gl.capabilities.getMaxAnisotropy()))
+    loading.catch(() => {})
+    await say(0.04, 'Surveying the ridge')
+    this.post = new Post(this.gl, this.low ? 2 : 4)
+    scene.add(makeSky(), this.pal.hemi, this.pal.key, this.pal.key.target)
+    await say(0.12, 'Unpacking the sculpture')
+    const assets = await loading
+    BAKE.tLit.value = assets.houseLight
+    this.mountains = makeMountains(assets.ranges)
+    scene.add(this.mountains.group)
+    await say(0.22, 'Raising the ground')
+    scene.add(makeTerrain(assets.snowLight))
+    await say(0.34, 'Planting pines')
+    this.pines = makePines(assets.pines)
+    this.mist = makeMist(this.low ? 26 : 42)
+    this.snow = makeSnow(this.low ? 1400 : 3600)
+    scene.add(this.pines, this.mist, this.snow)
+    await say(0.42, 'Cutting timber')
+    this.house = buildHouse()
+    scene.add(this.house.group)
+    await say(0.6, 'Grafting the plum tree')
+    this.tree = makeTree()
+    this.tree.group.position.set(-11.6, 0.1, 8.6)
+    this.tree.group.rotation.y = 0.35
+    scene.add(this.tree.group)
+    await say(0.68, 'Freezing breath')
+    this.crystals = makeCrystals(this.low ? 54 : 84, this.tree.blossomGeometry)
+    this.lake = new Lake(this.low ? 512 : 1024)
+    this.ventures = makeVentures(this.house.lanternGeometry())
+    scene.add(this.crystals.group, this.lake.mesh, this.ventures.group)
+    await say(0.78, 'Waking the dragon')
+    this.dragon = new Dragon(assets)
+    scene.add(this.dragon.group)
+
+    // lights
+    const k = this.pal.key
+    k.castShadow = true
+    k.shadow.mapSize.set(this.low ? 1024 : 2048, this.low ? 1024 : 2048)
+    Object.assign(k.shadow.camera, { left: -17, right: 17, top: 17, bottom: -13, near: 1, far: 90 })
+    k.shadow.bias = -0.0006
+    k.shadow.normalBias = 0.035
+    k.shadow.radius = 3
+    scene.add(this.face)
+    await say(0.9, 'Hanging the moon')
+    this.makeEnvironment()
+    this.resize()
+    this.bind()
+    this.apply(0)
+    await say(0.97, 'Lighting lanterns')
+    this.render(0.016)
+    this.on.progress(1, 'Ready')
+    this.ready = true
+    this.on.ready({ ...this.house.counts, blossoms: this.tree.tips })
+    this.loop(performance.now())
+  }
+
+  /** A little light-box scene, prefiltered, in place of an HDRI. */
+  private makeEnvironment() {
+    const s = new THREE.Scene()
+    s.add(new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      vertexShader: 'varying vec3 d; void main(){ d=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
+      fragmentShader: `varying vec3 d; void main(){ vec3 n=normalize(d); float h=n.y; vec3 c=mix(vec3(.10,.13,.16),vec3(.46,.55,.62),smoothstep(-.3,.25,h)); c=mix(c,vec3(.07,.10,.14),smoothstep(.2,.95,h)); c+=vec3(.9,.80,.68)*exp(-pow((h-.04)*7.,2.))*.4*(.6+.4*n.z); gl_FragColor=vec4(c,1.); }`,
+    })))
+    const box = (x: number, y: number, z: number, w: number, h: number, c: string, i: number) => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(i), side: THREE.DoubleSide }))
+      m.position.set(x, y, z)
+      m.lookAt(0, 0, 0)
+      s.add(m)
+    }
+    box(-18, 16, 8, 9, 22, '#ffffff', 7)
+    box(20, 10, -10, 5, 26, '#d6e4ee', 6)
+    box(4, 26, 4, 22, 5, '#ffffff', 5)
+    box(-6, 3, -26, 34, 2.2, '#ffd9b4', 4)
+    box(10, -4, 24, 26, 2, '#c4d8e4', 2.5)
+    const g = new THREE.PMREMGenerator(this.gl)
+    this.scene.environment = g.fromScene(s, 0.012).texture
+    g.dispose()
+  }
+
+  // ---------- input ----------
+  private off: (() => void)[] = []
+  private listen<T extends EventTarget>(t: T, e: string, f: (ev: never) => void, o?: AddEventListenerOptions) {
+    t.addEventListener(e, f as EventListener, o)
+    this.off.push(() => t.removeEventListener(e, f as EventListener, o))
+  }
+  private bind() {
+    const inUi = (e: Event) => (e.target as Element | null)?.closest?.('[data-scrollable]')
+    this.listen(window, 'resize', () => this.resize())
+    this.listen(window, 'wheel', (e: WheelEvent) => {
+      if (inUi(e)) return
+      e.preventDefault()
+      const d = e.deltaY * (e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? innerHeight : 1)
+      this.nudge(clamp(d, -160, 160) / 9200, Math.sign(d))
+    }, { passive: false })
+    let ty = 0, moved = 0
+    this.listen(window, 'touchstart', (e: TouchEvent) => { ty = e.touches[0].clientY; moved = 0 }, { passive: true })
+    this.listen(window, 'touchmove', (e: TouchEvent) => {
+      if (inUi(e)) return
+      e.preventDefault()
+      const y = e.touches[0].clientY
+      moved += ty - y
+      if (this.still) { if (Math.abs(moved) > 60) { this.nudge(0, Math.sign(moved)); moved = 0 } }
+      else this.nudge((ty - y) / 3900, 0)
+      ty = y
+    }, { passive: false })
+    this.listen(window, 'keydown', (e: KeyboardEvent) => {
+      if ((e.target as Element).closest?.('input,textarea,[role=dialog]')) return
+      const btn = (e.target as Element).closest?.('button,a')
+      const k = e.key
+      if (k === 'ArrowDown' || k === 'PageDown' || (k === ' ' && !e.shiftKey && !btn)) this.key(e, k === 'ArrowDown' ? 0.03 : 0.09, 1)
+      else if (k === 'ArrowUp' || k === 'PageUp' || (k === ' ' && !btn)) this.key(e, k === 'ArrowUp' ? -0.03 : -0.09, -1)
+      else if (k === 'Home') { e.preventDefault(); this.goTo(0) }
+      else if (k === 'End') { e.preventDefault(); this.goTo(WAYPOINTS.length - 1) }
+    })
+    this.listen(window, 'pointermove', (e: PointerEvent) => {
+      this.pointer.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1)
+      if (e.pointerType === 'mouse') this.mouse.copy(this.pointer)
+      if (e.target !== this.canvas) this.pointer.set(9, 9)
+    }, { passive: true })
+    let dx = 0, dy = 0
+    this.listen(this.canvas, 'pointerdown', (e: PointerEvent) => { dx = e.clientX; dy = e.clientY })
+    this.listen(this.canvas, 'click', (e: MouseEvent) => {
+      if (Math.hypot(e.clientX - dx, e.clientY - dy) > 8) return
+      this.pointer.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1)
+      const h = this.probe()
+      if (h === 'node0' || h === 'node1') this.on.pick(h === 'node0' ? 0 : 1)
+      else if (h === 'dragon') this.pet()
+    })
+    this.listen(this.canvas, 'webglcontextlost', (e: Event) => { e.preventDefault(); this.on.lost() })
+    this.listen(document, 'visibilitychange', () => { this.last = performance.now() })
+  }
+  private key(e: Event, d: number, dir: number) {
+    e.preventDefault()
+    this.nudge(d, dir)
+  }
+  private nudge(d: number, dir: number) {
+    if (this.s.focus > 0.01) return
+    if (this.still) {
+      // Reduced motion: one gesture, one waypoint, a short cross-fade.
+      const now = performance.now()
+      if (!dir || now - this.stepLock < 650) return
+      this.stepLock = now
+      this.goTo(clamp(actAt(this.goal) + dir, 0, WAYPOINTS.length - 1))
+      return
+    }
+    this.scrollTo(clamp(this.goal + d), 1.15, 'power3.out')
+  }
+  private scrollTo(p: number, duration: number, ease: string) {
+    this.goal = p
+    gsap.to(this.s, { p, duration, ease, overwrite: 'auto' })
+  }
+  goTo(i: number) {
+    const p = WAYPOINTS[i].at
+    if (this.still) {
+      this.goal = p
+      gsap.timeline().to(this.s, { veil: 1, duration: 0.18 }).set(this.s, { p }).to(this.s, { veil: 0, duration: 0.3 })
+      return
+    }
+    const d = Math.abs(p - this.s.p)
+    this.scrollTo(p, clamp(1.4 + d * 7, 1.4, 6.5), 'power2.inOut')
+  }
+  /** Debug and tests: jump without easing. */
+  jump(p: number) {
+    gsap.killTweensOf(this.s, 'p')
+    this.goal = this.s.p = this.prevP = clamp(p)
+  }
+  focus(i: number | null) {
+    if (i !== null) this.focusNode = i
+    gsap.to(this.s, { focus: i === null ? 0 : 1, duration: this.still ? 0.01 : 1.5, ease: 'power3.inOut', overwrite: 'auto' })
+    if (i !== null && Math.abs(this.s.p - WAYPOINTS[3].at) > 0.04) this.scrollTo(WAYPOINTS[3].at, this.still ? 0.01 : 1.5, 'power3.inOut')
+  }
+  pet() {
+    this.dragon.greet()
+    this.on.chime('dragon', 0)
+  }
+  setPointerOn(node: number | null) {
+    this.setHover(node === null ? null : node === 0 ? 'node0' : 'node1')
+  }
+
+  private probe(): Parameters<EngineEvents['hover']>[0] {
+    if (Math.abs(this.pointer.x) > 1.01) return null
+    this.ray.setFromCamera(this.pointer, this.cam)
+    const p = this.s.p
+    if (p > 0.66 && p < 0.86) {
+      const h = this.ray.intersectObjects(this.ventures.hits, false)[0]
+      if (h) return h.object.userData.index === 0 ? 'node0' : 'node1'
+    }
+    if (p > 0.92 && this.ray.intersectObject(this.dragon.hit, false).length) return 'dragon'
+    if (p > 0.22 && p < 0.42 && this.ray.intersectObject(this.houseHit, false).length) return 'house'
+    return null
+  }
+  private setHover(h: Parameters<EngineEvents['hover']>[0]) {
+    if (h === this.hover) return
+    this.hover = h
+    this.on.hover(h)
+    this.canvas.style.cursor = h && h !== 'house' ? 'pointer' : ''
+    if (h === 'node0' || h === 'node1') this.on.chime('shard', h === 'node0' ? 0 : 1)
+  }
+
+  // ---------- frame ----------
+  resize() {
+    const w = innerWidth, h = innerHeight
+    if (!this.dpr || this.slow === 0) this.dpr = Math.min(devicePixelRatio || 1, this.low ? 1.5 : 1.75)
+    this.gl.setPixelRatio(this.dpr)
+    this.gl.setSize(w, h, false)
+    this.cam.aspect = w / h
+    if (!this.post) return
+    this.post.resize(Math.round(w * this.dpr), Math.round(h * this.dpr))
+    const px = h * this.dpr
+    this.snow.material.uniforms.uPx.value = px * 1.35
+    this.dragon.setPixel(px * 1.2)
+  }
+
+  private apply(dt: number) {
+    const p = this.s.p
+    this.pal.update(p, this.fog)
+    U.uTime.value = this.time
+    U.uReveal.value = this.still && p < 0.1 ? smooth(0, 0.1, p) : smooth(0.03, 0.2, p)
+    U.uSnowCover.value = 0.45 + 0.55 * smooth(0.2, 0.42, p)
+    U.uBuild.value = smooth(0.1, 0.3, p) * 0.35 + clamp((p - 0.125) / 0.165) * 0.65
+    U.uLamp.value = smooth(0.265, 0.33, p)
+    const deep = smooth(0.42, 0.5, p)
+    U.uFogBase.value = -1 + deep * (LAKE_Y + 1)
+    U.uFogFall.value = 0.035
+    U.uFogMin.value = p < 0.44 ? 0.4 : 0.4 + 0.35 * deep * (1 - smooth(0.66, 0.8, p))
+    U.uInk.value.set('#22343d')
+
+    // scroll speed loosens the joints a little, so does hovering
+    const v = (p - this.prevP) / Math.max(dt, 0.001)
+    this.prevP = p
+    this.vel += (Math.min(1, Math.abs(v) * 6) - this.vel) * Math.min(1, dt * 5)
+    const want = (this.hover === 'house' ? 0.62 : 0) + this.vel * 0.9
+    this.s.burst += (want - this.s.burst) * Math.min(1, dt * 4)
+    U.uBurst.value = this.still ? 0 : this.s.burst * smooth(0.24, 0.3, p)
+
+    MOON.uMoonOn.value = smooth(0.7, 0.8, p)
+    MOON.uStars.value = smooth(0.66, 0.84, p)
+    const rise = smooth(0.7, 0.93, p)
+    MOON.uMoonDir.value.set(-0.02, 0.05 + 0.125 * rise, 1).normalize()
+    MOON.uMoonSize.value = 0.25
+    U.uGlowDir.value.lerpVectors(new THREE.Vector3(-0.55, 0.06, -0.83), new THREE.Vector3(0.1, 0.9, 0.35), smooth(0.42, 0.48, p))
+    if (p > 0.6) U.uGlowDir.value.lerp(MOON.uMoonDir.value, smooth(0.62, 0.74, p))
+    U.uGlowDir.value.normalize()
+
+    // ---------- camera ----------
+    let fov = pose(p, this.eye, this.tgt)
+    // Tall screens get their own blocking: step back, and centre what the desktop frame sets to one side.
+    const tall = clamp((1.05 - this.cam.aspect) / 0.5)
+    if (tall > 0) {
+      const at = (a: number, b: number, c: number, d: number) => tall * smooth(a, b, p) * (1 - smooth(c, d, p))
+      const h = at(0.24, 0.34, 0.38, 0.43), n = at(0.64, 0.72, 0.78, 0.85), e = at(0.88, 0.97, 2, 3)
+      this.eye.z += h * 7 - n * 10.5 - e * 5
+      this.eye.y += h * 0.8
+      this.tgt.x += h * 2.6 - e * 4.4
+      this.tgt.y -= h * 2 + n * 2.2 + e * 5
+    }
+    if (this.s.focus > 0) {
+      const n = NODES[this.focusNode].pos
+      const portrait = this.cam.aspect < 0.9
+      const side = this.focusNode === 0 ? 1 : -1
+      const e = n.clone().add(new THREE.Vector3(side * 3.2, 0.7, portrait ? -21 : -15.5))
+      const t = n.clone().add(portrait ? new THREE.Vector3(0, -7.4, 0) : new THREE.Vector3(-4.0, 0, 0))
+      this.eye.lerp(e, this.s.focus)
+      this.tgt.lerp(t, this.s.focus)
+      fov += (36 - fov) * this.s.focus
+    }
+    // Hold the horizontal framing on tall screens.
+    const a = this.cam.aspect
+    if (a < 1.5) {
+      const hf = 2 * Math.atan(Math.tan((fov * Math.PI) / 360) * (a < 1 ? 1.02 : 1.5 / 1.12))
+      fov = Math.min(76, (2 * Math.atan(Math.tan(hf / 2) / a) * 180) / Math.PI * (a < 1 ? 0.86 : 0.92))
+    }
+    this.par.lerp(this.mouse, Math.min(1, dt * 2.5))
+    const amt = this.still ? 0 : 1
+    this.cam.position.copy(this.eye)
+    this.cam.up.set(0, 1, 0)
+    this.cam.lookAt(this.tgt)
+    const reach = this.eye.distanceTo(this.tgt) * 0.02 * amt
+    this.cam.translateX(this.par.x * reach)
+    this.cam.translateY(this.par.y * reach * 0.6 + Math.sin(this.time * 0.35) * 0.05 * amt)
+    this.cam.lookAt(this.tgt)
+    if (this.cam.position.y < LAKE_Y + 1.2) this.cam.position.y = LAKE_Y + 1.2
+    this.cam.fov = fov
+    this.cam.updateProjectionMatrix()
+    this.cam.updateMatrixWorld()
+
+    // ---------- light ----------
+    const k = this.pal.key
+    const c = p < 0.44 ? new THREE.Vector3(0, 3, 2) : this.tgt
+    k.target.position.copy(c)
+    k.target.updateMatrixWorld()
+    k.position.copy(c).addScaledVector(this.pal.dir, 42)
+    this.scene.environmentIntensity = this.pal.env
+    for (const u of [this.mountains.uniforms, this.pines.uniforms]) {
+      u.uKey.value.copy(this.pal.dir)
+      u.uKeyC.value.copy(k.color).multiplyScalar(k.intensity / Math.PI)
+      u.uAmb.value.copy(this.pal.hemi.color).lerp(this.pal.hemi.groundColor, 0.25).multiplyScalar(this.pal.hemi.intensity / Math.PI + this.pal.env * 0.25)
+      u.uDens.value = this.fog.density
+    }
+
+    // ---------- what is on stage ----------
+    const top = p < 0.432
+    this.house.group.visible = this.tree.group.visible = top && p > 0.1
+    this.pines.visible = p > 0.03 && (top || p > 0.6)
+    this.mountains.shown.house.value = smooth(0.06, 0.12, p) * (1 - smooth(0.42, 0.46, p))
+    this.mountains.shown.lake.value = smooth(0.61, 0.69, p)
+    for (const m of this.mountains.group.children) m.visible = m.userData.back ? top : p > 0.61
+    this.crystals.group.visible = p >= 0.432 && p < 0.7
+    this.ventures.group.visible = p > 0.6 && p < 0.9
+    this.lake.mesh.visible = p > 0.585
+    this.snow.material.uniforms.uPetal.value = Math.max(smooth(0.26, 0.33, p) * (1 - smooth(0.44, 0.5, p)), smooth(0.9, 0.96, p))
+    this.snow.material.uniforms.uAmt.value = smooth(0.06, 0.14, p) * (this.still ? 0.75 : 1)
+    this.mist.material.uniforms.uAmt.value = smooth(0.015, 0.1, p)
+
+    if (this.crystals.group.visible) this.crystals.update(this.time, p, this.still)
+    if (this.ventures.group.visible) this.ventures.update(this.time, this.hover === 'node1' ? 1 : this.hover === 'node0' ? 0 : -1)
+    this.dragon.update(p, this.time, this.cam, this.mouse, this.still)
+    const fin = smooth(0.86, 0.96, p)
+    this.face.intensity = fin * 70
+    this.face.position.copy(this.cam.position).add(new THREE.Vector3(-5, 4.5, 6))
+
+    // shadows only redraw while something is moving into place
+    const cast = p < 0.475 && p > 0.1
+    k.castShadow = true
+    const sk = cast ? `${U.uBuild.value.toFixed(3)}|${this.pal.dir.x.toFixed(3)}|${U.uBurst.value.toFixed(2)}` : 'off'
+    if (sk !== this.shadowKey) { this.gl.shadowMap.needsUpdate = true; this.shadowKey = sk }
+  }
+
+  private project(name: Anchor, v: THREE.Vector3, a: number) {
+    const s = this.anchors[name]
+    const q = v.clone().project(this.cam)
+    s.x = (q.x * 0.5 + 0.5) * innerWidth
+    s.y = (-q.y * 0.5 + 0.5) * innerHeight
+    s.a = q.z < 1 && Math.abs(q.x) < 1.05 && Math.abs(q.y) < 1.05 ? a : 0
+  }
+
+  private render(dt: number) {
+    const { gl } = this
+    gl.info.reset()
+    this.apply(dt)
+    if (this.lake.mesh.visible) {
+      const m = this.lake.mesh.material.uniforms
+      m.uDens.value = this.fog.density
+      this.ventures.mirror(true)
+      const was = this.crystals.group.visible
+      const flying = this.dragon.group.visible
+      this.crystals.group.visible = false
+      // a speck on the horizon does not need a reflection
+      if (this.s.p < 0.84) this.dragon.group.visible = false
+      if (this.low) this.dragon.plain(true)
+      this.snow.visible = this.mist.visible = false
+      this.lake.render(gl, this.scene, this.cam)
+      this.snow.visible = this.mist.visible = true
+      this.crystals.group.visible = was
+      this.dragon.group.visible = flying
+      this.dragon.plain(false)
+      this.ventures.mirror(false)
+    }
+    gl.setRenderTarget(this.post.rt)
+    gl.clear()
+    gl.render(this.scene, this.cam)
+    this.stats.calls = gl.info.render.calls
+    this.stats.tris = gl.info.render.triangles
+    const f = this.post.final.uniforms
+    f.uExp.value = this.pal.exposure
+    f.uTime.value = this.time
+    f.uVel.value = this.still ? 0 : this.vel
+    // Light ink needs a darker corner under the caption.
+    // Dark ink over the snow gets a little mist behind it instead.
+    f.uPaper.value = smooth(0.13, 0.17, this.s.p) * (1 - smooth(0.236, 0.256, this.s.p)) * 0.62
+    f.uShade.value = smooth(0.24, 0.27, this.s.p) * (1 - this.s.focus) * (this.s.p > 0.9 ? 0.74 : 0.6)
+    f.uVeil.value = this.s.veil
+    f.uVeilC.value.copy(U.uSkyLow.value)
+    this.post.render()
+  }
+
+  private loop = (now: number) => {
+    if (!this.alive) return
+    this.raf = requestAnimationFrame(this.loop)
+    if (document.hidden) return
+    const dt = Math.min(0.05, (now - this.last) / 1000 || 0.016)
+    const raw = now - this.last
+    this.last = now
+    this.time += this.still ? 0 : dt
+    if (this.ready) this.setHover(this.s.focus > 0.05 ? this.hover : this.probe() ?? (this.pointer.x > 2 && (this.hover === 'node0' || this.hover === 'node1') ? this.hover : null))
+    this.render(dt)
+    this.adapt(raw)
+
+    const p = this.s.p
+    const act = actAt(p)
+    if (act !== this.act) {
+      const first = this.act === -1
+      this.act = act
+      this.on.act(act)
+      if (!first) this.on.chime('waypoint', act)
+    }
+    const w = (a: number, b: number, c: number, d: number) => smooth(a, b, p) * (1 - smooth(c, d, p))
+    const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
+    this.project('roof', V(2.4, 11.2, 0.6), w(0.3, 0.325, 0.385, 0.41))
+    this.project('lantern', V(5.7, 2.9, 6.1), w(0.315, 0.34, 0.385, 0.41))
+    this.project('tree', V(-10.2, 5.4, 9.4), w(0.285, 0.31, 0.35, 0.375))
+    const big = this.crystals.shards.find((s) => s.s.y > 3.4 && s.p.y < -19 && s.p.y > -27 && Math.abs(s.p.x) < 7)
+    this.project('ice', big ? big.p : V(3, -23, 62), w(0.505, 0.525, 0.575, 0.6))
+    const nf = w(0.68, 0.715, 0.8, 0.83)
+    this.project('node0', NODES[0].pos.clone().add(V(0.6, 4.4, 0)), nf * (1 - this.s.focus))
+    this.project('node1', NODES[1].pos.clone().add(V(-0.6, 4.6, 0)), nf * (1 - this.s.focus))
+    this.project('dragon', this.dragon.anchor(V(0, 0, 0), this.cam.aspect < 0.9), this.dragon.group.visible ? smooth(0.955, 0.975, p) : 0)
+    this.on.frame({ p, ink: '#' + this.pal.ink.getHexString(), anchors: this.anchors, w: innerWidth, h: innerHeight })
+  }
+
+  /** Drop resolution on machines that cannot hold frame rate. Never below 0.75. */
+  private adapt(ms: number) {
+    if (!this.ready || ms > 400) return
+    this.stats.fps += (1000 / Math.max(ms, 1) - this.stats.fps) * 0.05
+    this.slow = this.stats.fps < 38 ? this.slow + 1 : Math.max(0, this.slow - 2)
+    if (this.slow > 70 && this.dpr > 0.8) {
+      this.dpr = Math.max(0.75, this.dpr * 0.82)
+      this.slow = 1
+      this.resize()
+      this.slow = 1
+    }
+  }
+
+  dispose() {
+    this.alive = false
+    cancelAnimationFrame(this.raf)
+    this.off.forEach((f) => f())
+    gsap.killTweensOf(this.s)
+    this.scene.traverse((o) => {
+      const m = o as THREE.Mesh
+      m.geometry?.dispose?.()
+      const mt = m.material as THREE.Material | THREE.Material[] | undefined
+      ;(Array.isArray(mt) ? mt : mt ? [mt] : []).forEach((x) => x.dispose())
+    })
+    this.post?.dispose()
+    this.lake?.rt.dispose()
+    this.gl.dispose()
+  }
+}
